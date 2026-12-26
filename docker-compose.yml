@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ca-portfolio-pg
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-channel_analytics_demo}
+      POSTGRES_USER: ${POSTGRES_USER:-analytics}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-analytics_demo}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata_demo:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-analytics} -d ${POSTGRES_DB:-channel_analytics_demo}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    image: channel-analytics-portfolio:latest
+    container_name: ca-portfolio-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - PYTHONPATH=/app/src
+      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-analytics}:${POSTGRES_PASSWORD:-analytics_demo}@postgres:5432/${POSTGRES_DB:-channel_analytics_demo}
+      - CHANNEL_ANALYTICS_SECRET=${CHANNEL_ANALYTICS_SECRET:-demo-only-change-in-prod}
+    ports:
+      - "8001:8000"
+    volumes:
+      - ./reports:/app/reports
+
+  mcp:
+    build: .
+    image: channel-analytics-portfolio:latest
+    container_name: ca-portfolio-mcp
+    stdin_open: true
+    tty: false
+    environment:
+      - PYTHONPATH=/app/src
+      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-analytics}:${POSTGRES_PASSWORD:-analytics_demo}@postgres:5432/${POSTGRES_DB:-channel_analytics_demo}
+      - CHANNEL_ANALYTICS_SECRET=${CHANNEL_ANALYTICS_SECRET:-demo-only-change-in-prod}
+    command: ["python", "-m", "channel_analytics.cli", "mcp-serve", "--actor", "portfolio_mcp"]
+
+volumes:
+  pgdata_demo:

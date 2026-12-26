@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: channel_analytics
+          POSTGRES_USER: analytics
+          POSTGRES_PASSWORD: analytics_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PYTHONPATH: src
+      DATABASE_URL: postgresql+psycopg://analytics:analytics_ci@127.0.0.1:5432/channel_analytics
+      TEST_DATABASE_URL: postgresql+psycopg://analytics:analytics_ci@127.0.0.1:5432/channel_analytics
+      CHANNEL_ANALYTICS_SECRET: ci-only-secret-key
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Syntax check
+        run: python -m compileall -q src tests alembic
+
+      - name: Run Alembic migrations on PostgreSQL
+        run: alembic upgrade head
+
+      - name: Run pytest suite (FastAPI, RBAC, CRUD, MCP, prompt injection)
+        run: pytest -v
+
+      - name: Secret hygiene check
+        run: |
+          ! test -f config/channels.local.json
+          ! ls data/*.db 2>/dev/null
+          ! ls secrets/* 2>/dev/null
+
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t channel-analytics:ci .

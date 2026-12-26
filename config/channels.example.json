@@ -1,0 +1,50 @@
+{
+  "timezone": "America/Sao_Paulo",
+  "lag_days_threshold": 3,
+  "min_sample_views": 3000,
+  "channels": [
+    {
+      "alias": "canal_demo_a",
+      "name": "Canal Demo A",
+      "handle": "@canaldemoa",
+      "niche": "Curiosidades e experimentos",
+      "status": "active",
+      "default_formats": [
+        "explicacao_curta",
+        "comparacao_desafio",
+        "historia_e_se"
+      ],
+      "credentials_file": "secrets/credentials.json",
+      "token_file": "secrets/token_canal_demo_a.json",
+      "timezone": "America/Sao_Paulo"
+    },
+    {
+      "alias": "canal_demo_b",
+      "name": "Canal Demo B",
+      "handle": "@canaldemob",
+      "niche": "Videoensaios longos",
+      "status": "active",
+      "default_formats": [
+        "videoensaio_longo",
+        "short_corte"
+      ],
+      "credentials_file": "secrets/credentials.json",
+      "token_file": "secrets/token_canal_demo_b.json",
+      "timezone": "America/Sao_Paulo"
+    },
+    {
+      "alias": "canal_demo_e_se",
+      "name": "Canal E se (Provisorio)",
+      "handle": "@canaldemoese",
+      "niche": "Narrativas hipoteticas",
+      "status": "planned",
+      "default_formats": [
+        "e_se_curto",
+        "e_se_longo"
+      ],
+      "credentials_file": "secrets/credentials.json",
+      "token_file": "secrets/token_canal_demo_e_se.json",
+      "timezone": "America/Sao_Paulo"
+    }
+  ]
+}
