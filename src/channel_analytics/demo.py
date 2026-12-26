@@ -176,7 +176,7 @@ def seed_demo_data(conn: sqlite3.Connection, cfg: AppConfig, today: date | None 
             services=(_FakeYouTubeData(ch_payload, [v["id"] for v in vids], vids), _FakeYouTubeAnalytics(agg_row, ana_rows)),
         )
         set_video_classification(conn, ch.alias, f"demo_{idx}_1", "explicacao_curta", "demo")
-        set_video_classification(conn, ch.alias, f"demo_{idx}_2", "historia_e_se", "demo")
+        set_video_classification(conn, ch.alias, f"demo_{idx}_2", "historia_curta", "demo")
         set_video_classification(conn, ch.alias, f"demo_{idx}_3", "comparacao_desafio", "demo")
         add_prediction(
             conn,
@@ -218,7 +218,7 @@ def seed_demo_postgres(
             "videos": [
                 ("da_01", "Erro comum em 32s (DEMO)", 32, 9, "manha_05_10", 5, "explicacao_curta", 48200, 1290, 21, 47800, 31.0, 96.8, 88, 1, "consolidado", 310000, 0.084),
                 ("da_02", "Opcao A ou B? (DEMO)", 35, 9, "manha_05_10", 1, "comparacao_desafio", 52100, 940, 34, None, None, None, None, None, "lag_total", None, None),
-                ("da_03", "E se voce fosse um NPC (DEMO)", 59, 18, "tarde_15_19", 3, "historia_e_se", 24200, 680, 9, 11400, 49.0, 83.1, 35, 0, "lag_parcial", 98000, 0.071),
+                ("da_03", "Historia curta em 59s (DEMO)", 59, 18, "tarde_15_19", 3, "historia_curta", 24200, 680, 9, 11400, 49.0, 83.1, 35, 0, "lag_parcial", 98000, 0.071),
             ],
         },
         {
@@ -235,16 +235,16 @@ def seed_demo_postgres(
             ],
         },
         {
-            "alias": "canal_demo_e_se",
-            "name": "Canal E Se Demo",
-            "handle": "@canalesedemo",
-            "niche": "Experimentos hipoteticos (DEMO)",
+            "alias": "canal_demo_c",
+            "name": "Narrativa Demo",
+            "handle": "@narrativademo",
+            "niche": "Narrativas e experimentos (DEMO)",
             "status": "active",
             "subs": 64,
             "total_views": 6400,
             "videos": [
-                ("dc_01", "E se o tempo parasse 60s (DEMO)", 605, 9, "manha_05_10", 5, "e_se_longo", 4100, 130, 8, 3920, 260.0, 43.0, 14, 0, "consolidado", 52000, 0.068),
-                ("dc_02", "E se voce tivesse memoria total (DEMO)", 630, 18, "tarde_15_19", 1, "e_se_longo", 2300, 62, 4, None, None, None, None, None, "lag_total", None, None),
+                ("dc_01", "Cenario ficticio em 10 min (DEMO)", 605, 9, "manha_05_10", 5, "narrativa_longa", 4100, 130, 8, 3920, 260.0, 43.0, 14, 0, "consolidado", 52000, 0.068),
+                ("dc_02", "Estudo narrativo parte 2 (DEMO)", 630, 18, "tarde_15_19", 1, "narrativa_longa", 2300, 62, 4, None, None, None, None, None, "lag_total", None, None),
             ],
         },
     ]
@@ -417,7 +417,7 @@ def seed_demo_postgres(
             "## Decisão resumida (dados fictícios)",
             "- **Lab Curto Demo:** repetir `explicacao_curta` (`32s`, `09h`, retenção `96,8%`, CTR `demo_fake` `8,40%`); aguardar fechamento do lag de `da_02`.",
             "- **Ensaio Longo Demo:** manter `videoensaio_longo` (`~9 min`, `3,72` insc./1k); testar gancho inicial em `db_02` (`32,5%` vs `39,8%`).",
-            "- **Canal E Se Demo:** repetir premissa `e_se_longo` (`43,0%` retenção, CTR `demo_fake` `6,80%`); coletar mais volume antes de cortar formato.",
+            "- **Narrativa Demo:** repetir premissa `narrativa_longa` (`43,0%` retenção, CTR `demo_fake` `6,80%`); coletar mais volume antes de cortar formato.",
         ]
 
         out = Path(report_out_path)

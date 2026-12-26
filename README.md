@@ -95,7 +95,7 @@ pytest -v
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Lab Curto Demo** (`@labcurtodemo`) | 124,500 | 420 | 59,200 | 2.08 | 408,000 | 7.75% | 2/3 |
 | **Ensaio Longo Demo** (`@ensaiolongodemo`) | 19,800 | 185 | 16,150 | 3.72 | 251,000 | 5.25% | 1/2 |
-| **Canal E Se Demo** (`@canalesedemo`) | 6,400 | 64 | 3,920 | 3.57 | 52,000 | 6.80% | 1/2 |
+| **Narrativa Demo** (`@narrativademo`) | 6,400 | 64 | 3,920 | 3.57 | 52,000 | 6.80% | 1/2 |
 
 ## License
 

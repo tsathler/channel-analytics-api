@@ -12,7 +12,7 @@
       "default_formats": [
         "explicacao_curta",
         "comparacao_desafio",
-        "historia_e_se"
+        "historia_curta"
       ],
       "credentials_file": "secrets/credentials.json",
       "token_file": "secrets/token_canal_demo_a.json",
@@ -33,17 +33,17 @@
       "timezone": "America/Sao_Paulo"
     },
     {
-      "alias": "canal_demo_e_se",
-      "name": "Canal E se (Provisorio)",
-      "handle": "@canaldemoese",
-      "niche": "Narrativas hipoteticas",
+      "alias": "canal_demo_c",
+      "name": "Canal Demo C",
+      "handle": "@canaldemoc",
+      "niche": "Narrativas e experimentos",
       "status": "planned",
       "default_formats": [
-        "e_se_curto",
-        "e_se_longo"
+        "narrativa_curta",
+        "narrativa_longa"
       ],
       "credentials_file": "secrets/credentials.json",
-      "token_file": "secrets/token_canal_demo_e_se.json",
+      "token_file": "secrets/token_canal_demo_c.json",
       "timezone": "America/Sao_Paulo"
     }
   ]

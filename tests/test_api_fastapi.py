@@ -89,28 +89,28 @@ def test_crud_metrics_report_and_mcp(tmp_path: Path):
     adm_h = _login_headers(client, "admin", "adminpass123")
     vw_h = _login_headers(client, "viewer", "viewerpass123")
 
-    # 1. CRUD de canais (canal_demo_a ativo, canal_demo_b needs_reauth, E se planejado)
+    # 1. CRUD de canais (canal_demo_a ativo, canal_demo_b needs_reauth, canal_demo_c planejado)
     assert client.post(
         "/channels",
-        json={"alias": "canal_demo_a", "name": "canal_demo_a", "handle": "@canal_demo_a", "niche": "Minecraft Shorts", "status": "active"},
+        json={"alias": "canal_demo_a", "name": "Canal Demo A", "handle": "@canal_demo_a", "niche": "Curiosidades Demo", "status": "active"},
         headers=adm_h,
     ).status_code == 201
     assert client.post(
         "/channels",
-        json={"alias": "canal_demo_b", "name": "canal_demo_b", "handle": "@canal_demo_b", "status": "needs_reauth"},
+        json={"alias": "canal_demo_b", "name": "Canal Demo B", "handle": "@canal_demo_b", "status": "needs_reauth"},
         headers=adm_h,
     ).status_code == 201
     assert client.post(
         "/channels",
-        json={"alias": "e_se_provisorio", "name": "E se", "handle": "@definir", "status": "planned"},
+        json={"alias": "canal_demo_c", "name": "Canal Demo C", "handle": "@canaldemoc", "status": "planned"},
         headers=adm_h,
     ).status_code == 201
     assert len(client.get("/channels", headers=vw_h).json()) == 3
 
     # Update canal
-    upd = client.put("/channels/e_se_provisorio", json={"niche": "Experimentos E se"}, headers=adm_h)
+    upd = client.put("/channels/canal_demo_c", json={"niche": "Narrativas Demo"}, headers=adm_h)
     assert upd.status_code == 200
-    assert upd.json()["niche"] == "Experimentos E se"
+    assert upd.json()["niche"] == "Narrativas Demo"
 
     # 2. Videos + Classifications CRUD
     v1 = {
