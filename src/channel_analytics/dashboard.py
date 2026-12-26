@@ -49,9 +49,20 @@ def build_dashboard_payload(
             subs_1k = None
             conv_label = "—"
 
+        weighted_pairs = [
+            (v["ctr"], v["impressions"])
+            for v in videos
+            if v.get("ctr") is not None and (v.get("impressions") or 0) > 0
+        ]
         ctrs = [v["ctr"] for v in videos if v.get("ctr") is not None]
         imps = [v["impressions"] for v in videos if v.get("impressions") is not None]
-        ctr_pct = round(sum(ctrs) / len(ctrs) * 100.0, 2) if ctrs else None
+        if weighted_pairs:
+            imp_w = sum(imp for _, imp in weighted_pairs)
+            ctr_pct = round(sum(ctr * imp for ctr, imp in weighted_pairs) / imp_w * 100.0, 2)
+        elif ctrs:
+            ctr_pct = round(sum(ctrs) / len(ctrs) * 100.0, 2)
+        else:
+            ctr_pct = None
         impressions_total = sum(imps) if imps else None
 
         slots = _summarize_by_key(videos, "published_slot") if videos else []
@@ -63,7 +74,13 @@ def build_dashboard_payload(
         else:
             next_test = "Aguardar coleta inicial."
 
-        ret_vals = [v["avg_view_percentage"] for v in videos if v["avg_view_percentage"] is not None]
+        ret_vals = [
+            v["avg_view_percentage"]
+            for v in videos
+            if v["avg_view_percentage"] is not None
+            and v["lag_status"] != "lag_total"
+            and (v.get("ana_views") or 0) >= min_sample_views
+        ]
         avg_ret_pct = round(sum(ret_vals) / len(ret_vals), 1) if ret_vals else None
 
         top_title = sanitize_untrusted_text(videos[0]["title"])[0] if videos else "—"
@@ -122,7 +139,13 @@ def build_dashboard_payload(
         for v in videos:
             fmt_groups[v["format_label"]].append(v)
         for flabel, vlist in fmt_groups.items():
-            rets = [v["avg_view_percentage"] for v in vlist if v["avg_view_percentage"] is not None]
+            rets = [
+                v["avg_view_percentage"]
+                for v in vlist
+                if v["avg_view_percentage"] is not None
+                and v["lag_status"] != "lag_total"
+                and (v.get("ana_views") or 0) >= min_sample_views
+            ]
             has_lag = any(v["lag_status"] in ("lag_total", "lag_parcial") for v in vlist)
             retention_by_format.append(
                 {

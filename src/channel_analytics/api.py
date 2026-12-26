@@ -158,7 +158,12 @@ def _get_channel_metrics_dict(
         subs_gained = int(ans.subscribers_gained) if ans else None
         subs_per_1k = (
             round(subs_gained / ana_views * 1000.0, 2)
-            if (ans and ana_views > 0 and subs_gained is not None)
+            if (
+                ans
+                and ana_views > 0
+                and subs_gained is not None
+                and not (lag_status in ("lag_total", "lag_parcial") and subs_gained == 0)
+            )
             else None
         )
         reach = reach_map.get(v.video_id)

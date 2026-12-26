@@ -317,3 +317,65 @@ def test_audit_round1_regressions(tmp_path: Path):
     assert len(dash_json.json()["channels"]) == 2
     assert "password_hash" not in dash_json.text
     assert "token_file" not in dash_json.text
+
+
+def test_lag_no_false_zero_weighted_ctr_and_retention_filter(tmp_path: Path):
+    client, app = _make_client(tmp_path)
+    adm_h = _login_headers(client, "admin", "adminpass123")
+    vw_h = _login_headers(client, "viewer", "viewerpass123")
+
+    assert client.post(
+        "/channels",
+        json={"alias": "s_audit", "name": "Audit", "handle": "@audit", "status": "active"},
+        headers=adm_h,
+    ).status_code == 201
+    for vid, pub, dur in [
+        ("v_ok", "2026-12-20T12:00:00Z", 35),
+        ("v_lag", "2026-12-26T12:00:00Z", 35),
+    ]:
+        assert client.post(
+            "/channels/s_audit/videos",
+            json={
+                "video_id": vid,
+                "title": vid,
+                "published_at_utc": pub,
+                "published_date_local": pub[:10],
+                "published_hour_local": 9,
+                "published_slot": "manha_05_10",
+                "duration_sec": dur,
+                "is_short": True,
+                "privacy_status": "public",
+            },
+            headers=adm_h,
+        ).status_code == 201
+
+    with app.state.session_factory() as db:
+        db.add(ChannelDailySnapshot(snapshot_date="2026-12-26", channel_alias="s_audit", source="data_api", views=50000, subscribers=100, video_count=2, collected_at=now_iso()))
+        db.add(ChannelDailySnapshot(snapshot_date="2026-12-26", channel_alias="s_audit", source="analytics_api", window_start="2026-11-26", window_end="2026-12-26", views=20001, estimated_minutes_watched=6000, avg_view_duration_sec=32, subscribers_gained=40, subscribers_lost=0, likes=500, comments=5, shares=2, collected_at=now_iso()))
+        db.add(VideoDataSnapshot(snapshot_date="2026-12-26", video_id="v_ok", channel_alias="s_audit", views=20000, likes=400, comments=4, privacy_status="public", collected_at=now_iso()))
+        db.add(VideoDataSnapshot(snapshot_date="2026-12-26", video_id="v_lag", channel_alias="s_audit", views=30000, likes=100, comments=1, privacy_status="public", collected_at=now_iso()))
+        db.add(VideoAnalyticsSnapshot(snapshot_date="2026-12-26", video_id="v_ok", channel_alias="s_audit", window_start="2026-11-26", window_end="2026-12-26", views=20000, estimated_minutes_watched=6000, avg_view_duration_sec=32, avg_view_percentage=90.0, subscribers_gained=40, subscribers_lost=0, likes=400, comments=4, shares=2, impressions=100000, ctr=0.05, lag_status="consolidado", collected_at=now_iso()))
+        # Tiny 1-view lag_parcial sample with 0 subs and 10% retention should NOT become 0.0 conversion or drag down avg retention
+        db.add(VideoAnalyticsSnapshot(snapshot_date="2026-12-26", video_id="v_lag", channel_alias="s_audit", window_start="2026-11-26", window_end="2026-12-26", views=1, estimated_minutes_watched=0, avg_view_duration_sec=4, avg_view_percentage=10.0, subscribers_gained=0, subscribers_lost=0, likes=0, comments=0, shares=0, impressions=100, ctr=0.20, lag_status="lag_parcial", collected_at=now_iso()))
+        db.commit()
+
+    m = client.get("/channels/s_audit/metrics", headers=vw_h).json()
+    by_id = {v["video_id"]: v for v in m["videos"]}
+    assert by_id["v_ok"]["subs_per_1k"] == 2.0
+    assert by_id["v_lag"]["subs_per_1k"] is None
+
+    dash = client.get("/dashboard/data").json()
+    ch = [c for c in dash["channels"] if c["alias"] == "s_audit"][0]
+    # Weighted CTR: (100000*0.05 + 100*0.20) / 100100 = 5.01% (not simple avg 12.5%)
+    assert ch["ctr_pct"] == 5.01
+    # Retention excludes 1-view lag_parcial spike (10.0%), keeping 90.0%
+    assert ch["avg_retention_pct"] == 90.0
+
+    # reporting.build_reporting_service error message must not leak token path
+    import pytest
+    from channel_analytics.config import ChannelConfig
+    from channel_analytics.reporting import build_reporting_service
+    secret_path = tmp_path / "super_private_token_path.json"
+    with pytest.raises(FileNotFoundError) as exc_info:
+        build_reporting_service(ChannelConfig("s_audit", "Audit", "@audit", "n", secret_path))
+    assert "super_private_token_path.json" not in str(exc_info.value)

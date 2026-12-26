@@ -24,7 +24,7 @@ def build_reporting_service(channel: ChannelConfig):
 
     if not channel.token_file.exists():
         raise FileNotFoundError(
-            f"Token OAuth não encontrado para '{channel.alias}': {channel.token_file}"
+            f"Token OAuth não encontrado para '{channel.alias}'."
         )
 
     creds = Credentials.from_authorized_user_file(str(channel.token_file))
