@@ -1,3 +1,9 @@
+FROM node:22-alpine AS frontend-build
+WORKDIR /frontend
+COPY frontend/package.json frontend/tsconfig.json frontend/vite.config.ts frontend/index.html ./
+COPY frontend/src ./src
+RUN npm install --no-audit --no-fund && npm run build
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -16,6 +22,7 @@ COPY config/channels.example.json ./config/channels.example.json
 COPY src ./src
 COPY tests ./tests
 COPY README.md ./README.md
+COPY --from=frontend-build /frontend/dist ./frontend/dist
 
 RUN mkdir -p /app/data /app/reports /app/secrets && chown -R app:app /app
 USER app

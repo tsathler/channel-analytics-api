@@ -7,9 +7,12 @@ import json
 import sqlite3
 import time
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import desc, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -282,8 +285,16 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permissão admin obrigatória.")
         return user
 
+    frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    assets_dir = frontend_dist / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
     @app.get("/", include_in_schema=False)
     def dashboard_page():
+        index_file = frontend_dist / "index.html"
+        if index_file.is_file():
+            return FileResponse(str(index_file))
         return render_dashboard_html()
 
     @app.get("/dashboard/data")
