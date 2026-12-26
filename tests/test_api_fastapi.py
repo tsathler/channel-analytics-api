@@ -306,3 +306,14 @@ def test_audit_round1_regressions(tmp_path: Path):
     assert client.post("/mcp/call", json={"tool": "get_policy", "arguments": {"key": "missing_key"}}, headers=vw_h).status_code == 404
     logs = client.get("/audit-log", headers=adm_h).json()
     assert any(l["reason"] == "http_404" for l in logs)
+
+    # Dashboard single-screen (read-only, no extra login, no secrets)
+    dash_html = client.get("/")
+    assert dash_html.status_code == 200
+    assert "Channel Analytics" in dash_html.text
+    dash_json = client.get("/dashboard/data")
+    assert dash_json.status_code == 200
+    assert dash_json.json()["readonly"] is True
+    assert len(dash_json.json()["channels"]) == 2
+    assert "password_hash" not in dash_json.text
+    assert "token_file" not in dash_json.text

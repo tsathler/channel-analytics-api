@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from .auth import hash_password, issue_session_token, verify_session_token
 from .collector import detect_lag_status
 from .config import AppConfig, ChannelConfig, load_config
+from .dashboard import build_dashboard_payload, render_dashboard_html
 from .database import db_dependency, get_database_url, init_db, make_engine, session_factory
 from .db import now_iso
 from .mcp_server import ALLOWED_TOOLS, TOOL_DEFINITIONS
@@ -280,6 +281,14 @@ def create_app(
         if user.get("role") != "admin":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permissão admin obrigatória.")
         return user
+
+    @app.get("/", include_in_schema=False)
+    def dashboard_page():
+        return render_dashboard_html()
+
+    @app.get("/dashboard/data")
+    def dashboard_data(db: Session = Depends(get_db)):
+        return build_dashboard_payload(db, _get_channel_metrics_dict, cfg.lag_days_threshold, cfg.min_sample_views)
 
     @app.get("/health")
     def health():
