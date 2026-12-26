@@ -288,7 +288,7 @@ def create_app(
 
     @app.get("/dashboard/data")
     def dashboard_data(db: Session = Depends(get_db)):
-        return build_dashboard_payload(db, _get_channel_metrics_dict, cfg.lag_days_threshold, cfg.min_sample_views)
+        return build_dashboard_payload(db, _get_channel_metrics_dict, cfg.lag_days_threshold, cfg.min_sample_views, cfg=cfg)
 
     @app.get("/health")
     def health():
