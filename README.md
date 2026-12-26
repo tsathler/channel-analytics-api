@@ -1,12 +1,12 @@
-# Channel Analytics API (Portfolio Edition — Fake Data)
+# Channel Analytics API
 
 Read-only multi-channel YouTube analytics platform built with **TypeScript + React + Vite**, **FastAPI**, **PostgreSQL 16**, **SQLAlchemy 2.x / Alembic**, **pytest**, **Docker**, **GitHub Actions**, and a **read-only MCP server**.
 
-> **Portfolio notice:** Every channel, video, metric, impression count, and CTR in this repository is **100% synthetic (`demo_fake`)**. No real channels, handles, OAuth tokens, or private datasets are included.
+> **Demo data notice:** Every channel, video, metric, impression count, and CTR in this repository is **100% synthetic (`demo_fake`)**. No real channels, handles, OAuth tokens, or private datasets are included.
 
 ## Dashboard Preview (`demo_fake`)
 
-![Channel Analytics Dashboard — Demo Fake](docs/dashboard-demo.png)
+![Channel Analytics API — Demo Dashboard](docs/dashboard-demo.png)
 
 ## Problem
 

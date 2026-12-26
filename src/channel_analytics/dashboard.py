@@ -465,7 +465,7 @@ DASHBOARD_HTML = """<!doctype html>
   </style>
 </head>
 <body>
-  <div id="demoBanner" class="banner banner-demo">MODO PORTFÓLIO · DADOS SIMULADOS (NÃO REFLETE CANAIS REAIS)</div>
+  <div id="demoBanner" class="banner banner-demo">DADOS DE DEMONSTRAÇÃO (FICTÍCIOS) · NÃO REFLETE CANAIS REAIS</div>
   <div id="errBanner" class="banner banner-err"></div>
 
   <div class="wrap">
@@ -605,7 +605,7 @@ DASHBOARD_HTML = """<!doctype html>
           document.body.classList.add("demo-mode");
           document.getElementById("demoBanner").classList.add("show");
           const mp = document.getElementById("modePill");
-          mp.textContent = "DEMO FAKE · SOMENTE LEITURA";
+          mp.textContent = "DEMO · SOMENTE LEITURA";
           mp.className = "pill pill-demo";
         }
         document.getElementById("snapPill").textContent = `snapshot ${chs[0]?.snapshot_date || "—"}`;
@@ -613,7 +613,7 @@ DASHBOARD_HTML = """<!doctype html>
         // Token strip
         const tStrip = document.getElementById("tokenStrip");
         if (data.is_demo) {
-          tStrip.innerHTML = `<span class="pill pill-demo">OAuth desabilitado (modo portfólio)</span>`;
+          tStrip.innerHTML = `<span class="pill pill-demo">OAuth desabilitado (demo)</span>`;
         } else {
           const alerts = data.token_alerts || [];
           const hasExp = alerts.some((t) => t.status === "expired");

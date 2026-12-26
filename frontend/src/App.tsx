@@ -214,7 +214,7 @@ export function App() {
     <>
       {data?.is_demo && (
         <div className="banner banner-demo" role="status">
-          MODO PORTFÓLIO · DADOS SIMULADOS (NÃO REFLETE CANAIS REAIS)
+          DADOS DE DEMONSTRAÇÃO (FICTÍCIOS) · NÃO REFLETE CANAIS REAIS
         </div>
       )}
       {tokenBanner && (
@@ -236,7 +236,7 @@ export function App() {
             />
             <span className="brand-title">Channel Analytics</span>
             <span className={`pill ${data?.is_demo ? "pill-demo" : "pill-neutral"}`}>
-              {data?.is_demo ? "DEMO FAKE · SOMENTE LEITURA" : "INTERNAL · SOMENTE LEITURA"}
+              {data?.is_demo ? "DEMO · SOMENTE LEITURA" : "INTERNAL · SOMENTE LEITURA"}
             </span>
             <span className="pill pill-neutral mono">
               {latestDate ? `snapshot ${fmtDate(latestDate)}` : "sem snapshot"}
@@ -250,7 +250,7 @@ export function App() {
                 <span className="skeleton-shimmer skel-pill" />
               </>
             ) : data?.is_demo ? (
-              <span className="pill pill-demo">OAuth desabilitado (modo portfólio)</span>
+              <span className="pill pill-demo">OAuth desabilitado (demo)</span>
             ) : (
               (data?.token_alerts ?? []).map((t) => {
                 const view = formatTokenPill(t);
