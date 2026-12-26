@@ -4,6 +4,10 @@ Read-only multi-channel YouTube analytics platform built with **FastAPI**, **Pos
 
 > **Portfolio notice:** Every channel, video, metric, impression count, and CTR in this repository is **100% synthetic (`demo_fake`)**. No real channels, handles, OAuth tokens, or private datasets are included.
 
+## Dashboard Preview (`demo_fake`)
+
+![Channel Analytics Dashboard — Demo Fake](docs/dashboard-demo.png)
+
 ## Problem
 
 Managing multiple YouTube channels with spreadsheets fails because:

@@ -1,4 +1,4 @@
-"""Dashboard de decisão (tela única, gráficos SVG inline, zero CDN, sem login novo, sem segredos)."""
+"""Dashboard analítico escuro (direção visual Gemini Neon) — somente leitura, zero CDN, sem login novo, sem segredos."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def build_dashboard_payload(
             subs_1k = None
         elif ana_views and ana_views > 0 and ana_subs is not None:
             subs_1k = round(ana_subs / ana_views * 1000.0, 2)
-            conv_label = f"{subs_1k:.2f}/1k"
+            conv_label = f"{subs_1k:.2f}"
         else:
             subs_1k = None
             conv_label = "—"
@@ -57,11 +57,14 @@ def build_dashboard_payload(
         slots = _summarize_by_key(videos, "published_slot") if videos else []
         fmts = _summarize_by_key(videos, "format_label") if videos else []
         if fmts and slots:
-            next_test = f"Testar `{fmts[0]['label']}` em `{slots[0]['label']}` e re-coletar em 48–72h"
+            next_test = f"Testar {fmts[0]['label']} em {slots[0]['label']} e re-coletar em 48–72h."
         elif videos:
-            next_test = "Classificar formatos e re-coletar após fechar lag"
+            next_test = "Classificar formatos e re-coletar após fechar lag."
         else:
-            next_test = "Aguardar coleta inicial"
+            next_test = "Aguardar coleta inicial."
+
+        ret_vals = [v["avg_view_percentage"] for v in videos if v["avg_view_percentage"] is not None]
+        avg_ret_pct = round(sum(ret_vals) / len(ret_vals), 1) if ret_vals else None
 
         top_title = sanitize_untrusted_text(videos[0]["title"])[0] if videos else "—"
         items.append(
@@ -76,6 +79,7 @@ def build_dashboard_payload(
                 "subscribers_current": data_ch.get("subscribers"),
                 "analytics_views": ana_views,
                 "avg_retention_sec": ana_ch.get("avg_view_duration_sec"),
+                "avg_retention_pct": avg_ret_pct,
                 "subs_per_1k": subs_1k,
                 "conversion_label": conv_label,
                 "lag_pending": lag_count,
@@ -94,7 +98,6 @@ def build_dashboard_payload(
             }
         )
 
-        # Histórico diário (views e inscritos no tempo)
         snaps = db.execute(
             select(ChannelDailySnapshot)
             .where(ChannelDailySnapshot.channel_alias == ch.alias, ChannelDailySnapshot.source == "data_api")
@@ -115,7 +118,6 @@ def build_dashboard_payload(
             }
         )
 
-        # Retenção por formato (separa consolidado vs lag)
         fmt_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for v in videos:
             fmt_groups[v["format_label"]].append(v)
@@ -124,6 +126,7 @@ def build_dashboard_payload(
             has_lag = any(v["lag_status"] in ("lag_total", "lag_parcial") for v in vlist)
             retention_by_format.append(
                 {
+                    "channel_alias": ch.alias,
                     "channel": ch.name,
                     "format": flabel,
                     "videos": len(vlist),
@@ -132,12 +135,12 @@ def build_dashboard_payload(
                 }
             )
 
-        # Conversão por vídeo (nunca chama lag de zero)
         for v in videos:
-            safe_title, _ = sanitize_untrusted_text(v["title"], max_len=46)
+            safe_title, _ = sanitize_untrusted_text(v["title"], max_len=52)
             is_lag = v["lag_status"] in ("lag_total", "lag_parcial")
             conversion_by_video.append(
                 {
+                    "channel_alias": ch.alias,
                     "channel": ch.name,
                     "video_id": v["video_id"],
                     "title": safe_title,
@@ -150,7 +153,6 @@ def build_dashboard_payload(
     retention_by_format.sort(key=lambda x: (x["avg_retention_pct"] is None, -(x["avg_retention_pct"] or 0)))
     conversion_by_video.sort(key=lambda x: (x["subs_per_1k"] is None, -(x["subs_per_1k"] or 0)))
 
-    # Alertas de token OAuth (sem expor caminhos/segredos)
     token_alerts: list[dict[str, Any]] = []
     if cfg is not None:
         raw_checks = check_all_tokens(cfg.channels, warn_before_days=2)
@@ -185,233 +187,532 @@ DASHBOARD_HTML = """<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Channel Analytics — Tela de Decisão</title>
+  <title>Channel Analytics — Cockpit</title>
   <style>
     :root {
-      --bg: #0c0e13;
-      --card: #151922;
-      --card-2: #1b202b;
-      --border: #262d3d;
-      --text: #edf1f7;
-      --muted: #8f9bb3;
-      --blue: #4f8cff;
-      --green: #2ecc71;
-      --amber: #f5a623;
-      --red: #ff5c6c;
+      --bg-canvas:        #07090E;
+      --bg-surface-1:     #0D1119;
+      --bg-surface-2:     #121824;
+      --bg-surface-hover: #172030;
+      --bg-elevated:      #1B2538;
+
+      --border-subtle:    rgba(148, 163, 184, 0.12);
+      --border-default:   rgba(148, 163, 184, 0.20);
+      --border-strong:    rgba(148, 163, 184, 0.34);
+
+      --text-primary:     #F1F5F9;
+      --text-secondary:   #94A3B8;
+      --text-muted:       #64748B;
+
+      --accent-primary:   #38BDF8;
+      --status-ok:        #22E58B;
+      --status-ok-bg:     rgba(34, 229, 139, 0.10);
+      --status-lag:       #F5B731;
+      --status-lag-bg:    rgba(245, 183, 49, 0.12);
+      --status-err:       #FF4D6D;
+      --status-err-bg:    rgba(255, 77, 109, 0.12);
+      --status-demo:      #A78BFA;
+      --status-demo-bg:   rgba(167, 139, 250, 0.14);
+
+      --ch-1: #22D3EE;
+      --ch-2: #C084FC;
+      --ch-3: #FB923C;
+
+      --radius-card: 12px;
+      --radius-inner: 8px;
+      --radius-pill: 999px;
+      --mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     }
+
     * { box-sizing: border-box; }
     body {
-      margin: 0; padding: 24px 18px 48px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg); color: var(--text);
+      margin: 0;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--sans);
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
     }
-    .wrap { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
-    header { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
-    h1 { margin: 0; font-size: 1.55rem; letter-spacing: -0.02em; }
-    h2 { margin: 0 0 12px; font-size: 1.0rem; font-weight: 600; color: var(--text); }
-    .sub { color: var(--muted); font-size: 0.86rem; }
-    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 600; }
-    .pill-ok { background: rgba(46,204,113,.15); color: var(--green); }
-    .pill-warn { background: rgba(245,166,35,.15); color: var(--amber); }
-    .pill-err { background: rgba(255,92,108,.15); color: var(--red); }
-    .pill-blue { background: rgba(79,140,255,.15); color: var(--blue); }
-    .alerts { display: flex; flex-wrap: wrap; gap: 8px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px; }
-    .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-      padding: 18px; display: flex; flex-direction: column; gap: 12px;
+    body.demo-mode { border-top: 2px solid var(--status-demo); }
+
+    .banner {
+      display: none;
+      width: 100%;
+      padding: 8px 24px;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      align-items: center;
+      gap: 8px;
     }
-    .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .ch-name { font-size: 1.12rem; font-weight: 600; }
-    .ch-handle { color: var(--muted); font-size: 0.82rem; margin-top: 2px; }
-    .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-    .kpi { background: var(--card-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; }
-    .kpi-label { font-size: 0.70rem; color: var(--muted); margin-bottom: 3px; }
-    .kpi-val { font-size: 0.98rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-    .flags { display: flex; flex-wrap: wrap; gap: 6px; }
-    .next { background: rgba(79,140,255,.08); border: 1px solid rgba(79,140,255,.25); border-radius: 8px; padding: 10px 12px; font-size: 0.82rem; line-height: 1.4; }
-    .next strong { color: var(--blue); }
-    .bar-list { display: flex; flex-direction: column; gap: 10px; }
-    .bar-row { display: flex; flex-direction: column; gap: 4px; }
-    .bar-meta { display: flex; justify-content: space-between; font-size: 0.80rem; gap: 8px; }
-    .bar-label { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .bar-val { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .bar-track { height: 8px; background: var(--card-2); border-radius: 999px; overflow: hidden; }
-    .bar-fill { height: 100%; border-radius: 999px; background: var(--blue); }
-    .bar-fill-green { background: var(--green); }
-    .bar-fill-amber { background: var(--amber); }
-    svg { width: 100%; height: auto; display: block; }
-    footer { font-size: 0.76rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .banner.show { display: flex; }
+    .banner-demo {
+      background: var(--status-demo-bg);
+      border-bottom: 1px solid rgba(167, 139, 250, 0.40);
+      color: var(--status-demo);
+    }
+    .banner-err {
+      background: var(--status-err-bg);
+      border-bottom: 1px solid rgba(255, 77, 109, 0.40);
+      border-left: 3px solid var(--status-err);
+      color: var(--status-err);
+    }
+
+    .wrap {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px 24px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Faixa 1: Topbar */
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+    .token-strip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: var(--radius-pill);
+      font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
+      border: 1px solid transparent; white-space: nowrap;
+    }
+    .pill-ok { background: var(--status-ok-bg); color: var(--status-ok); border-color: rgba(34,229,139,0.28); }
+    .pill-lag { background: var(--status-lag-bg); color: var(--status-lag); border: 1px dashed rgba(245,183,49,0.45); }
+    .pill-err { background: var(--status-err-bg); color: var(--status-err); border-color: rgba(255,77,109,0.45); }
+    .pill-demo { background: var(--status-demo-bg); color: var(--status-demo); border-color: rgba(167,139,250,0.40); }
+    .pill-neutral { background: var(--bg-elevated); color: var(--text-secondary); border-color: var(--border-subtle); }
+    .mono { font-family: var(--mono); }
+
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .dot-pulse { animation: pulse 2s ease-in-out infinite; }
+
+    /* Faixa 2: 3 Cards */
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .grid-5-7 { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; }
+
+    .panel {
+      background: var(--bg-surface-1);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-card);
+      padding: 16px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.05);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .ch-card {
+      position: relative;
+      overflow: hidden;
+    }
+    .ch-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 2px;
+      background: var(--ch-color, var(--accent-primary));
+    }
+    .ch-card::after {
+      content: "";
+      position: absolute;
+      top: -60px; left: -60px; width: 200px; height: 140px;
+      background: radial-gradient(circle, var(--ch-glow, rgba(56,189,248,0.06)), transparent 70%);
+      pointer-events: none;
+    }
+
+    .ch-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .ch-title-row { display: flex; align-items: center; gap: 8px; }
+    .ch-name { font-size: 16px; font-weight: 650; letter-spacing: -0.015em; }
+    .ch-handle { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; font-family: var(--mono); }
+
+    .hero-block { display: flex; flex-direction: column; gap: 4px; }
+    .hero-label { font-size: 10.5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+    .hero-val { font-size: 30px; font-weight: 700; line-height: 1.05; letter-spacing: -0.03em; color: var(--text-primary); }
+    .hero-contrast { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); }
+
+    .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .kpi {
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-inner);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .kpi-label { font-size: 10.5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-muted); }
+    .kpi-val { font-size: 17px; font-weight: 650; letter-spacing: -0.02em; }
+    .kpi-sub { font-size: 10.5px; color: var(--text-muted); }
+    .mini-track { height: 3px; background: rgba(148,163,184,0.12); border-radius: 99px; overflow: hidden; margin-top: 2px; }
+    .mini-fill { height: 100%; border-radius: 99px; }
+
+    .next-test {
+      margin-top: auto;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-subtle);
+      border-left: 2px solid var(--ch-color, var(--accent-primary));
+      border-radius: var(--radius-inner);
+      padding: 10px 12px;
+    }
+    .next-head { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ch-color, var(--accent-primary)); margin-bottom: 4px; }
+    .next-body { font-size: 12.5px; line-height: 1.45; color: var(--text-primary); }
+
+    .panel-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .panel-title { font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin: 0; }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .btn {
+      background: var(--bg-surface-2);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-pill);
+      padding: 4px 11px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+    .btn.active { background: var(--bg-elevated); color: var(--text-primary); border-color: var(--accent-primary); }
+
+    /* Bar lists */
+    .bars { display: flex; flex-direction: column; gap: 10px; }
+    .bar-row { display: flex; flex-direction: column; gap: 5px; }
+    .bar-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+    .bar-label { display: flex; align-items: center; gap: 7px; color: var(--text-primary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bar-val { font-family: var(--mono); font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; }
+    .bar-track {
+      position: relative;
+      height: 10px;
+      background: rgba(148,163,184,0.08);
+      border-radius: 5px;
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; border-radius: 5px; }
+    .bar-lag {
+      height: 100%;
+      width: 28%;
+      border-radius: 5px;
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(245,183,49,0.22),
+        rgba(245,183,49,0.22) 5px,
+        rgba(245,183,49,0.08) 5px,
+        rgba(245,183,49,0.08) 10px
+      );
+      border: 1px dashed rgba(245,183,49,0.5);
+    }
+
+    .ts-wrap { width: 100%; }
+    .ts-svg { width: 100%; height: auto; display: block; }
+    .ts-empty { font-size: 12.5px; color: var(--text-secondary); }
+    .ts-single { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .ts-node {
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-inner);
+      padding: 12px;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .ts-node-val { font-size: 20px; font-weight: 700; }
+
+    footer {
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+      font-size: 11px; color: var(--text-muted);
+      padding-top: 8px; border-top: 1px solid var(--border-subtle);
+    }
+
+    @media (max-width: 1100px) {
+      .grid-3 { grid-template-columns: 1fr; }
+      .grid-5-7 { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <div>
-        <h1>Channel Analytics <span id="modeBadge" class="pill pill-blue">somente leitura</span></h1>
-        <div class="sub">Tela de decisão · Data API (tempo real) vs Analytics API (consolidado com lag)</div>
-      </div>
-      <div class="sub" id="updated">Carregando…</div>
-    </header>
+  <div id="demoBanner" class="banner banner-demo">MODO PORTFÓLIO · DADOS SIMULADOS (NÃO REFLETE CANAIS REAIS)</div>
+  <div id="errBanner" class="banner banner-err"></div>
 
-    <section class="card" id="tokenCard">
-      <h2>Saúde de Tokens OAuth (modo Testing)</h2>
-      <div class="alerts" id="tokenAlerts"></div>
-    </section>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" style="background: var(--accent-primary);"></span>
+        <span class="brand-title">Channel Analytics</span>
+        <span id="modePill" class="pill pill-neutral">INTERNAL · SOMENTE LEITURA</span>
+        <span id="snapPill" class="pill pill-neutral mono">—</span>
+      </div>
+      <div class="token-strip" id="tokenStrip"></div>
+    </header>
 
     <section class="grid-3" id="cards"></section>
 
-    <section class="grid-2">
-      <div class="card">
-        <h2>Views e inscritos no tempo (Data API)</h2>
-        <div id="tsChart" class="sub"></div>
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">Views e Inscritos no Tempo (Data API)</h2>
+        <div class="controls">
+          <button class="btn active" id="btnViews" type="button">Views</button>
+          <button class="btn" id="btnSubs" type="button">Inscritos</button>
+        </div>
       </div>
-      <div class="card">
-        <h2>Retenção média por formato (Analytics API)</h2>
-        <div class="bar-list" id="retBars"></div>
-      </div>
+      <div id="tsWrap" class="ts-wrap"></div>
     </section>
 
-    <section class="card">
-      <h2>Conversão por vídeo (inscritos / 1.000 views · lag nunca é chamado de zero)</h2>
-      <div class="bar-list" id="convBars"></div>
+    <section class="grid-5-7">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Retenção Média por Formato</h2>
+          <span class="pill pill-neutral">Analytics API</span>
+        </div>
+        <div class="bars" id="retBars"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Conversão por Vídeo (insc./1k views)</h2>
+          <div class="controls" id="convFilters"></div>
+        </div>
+        <div class="bars" id="convBars"></div>
+      </div>
     </section>
 
     <footer>
-      <span>Sem upload, edição ou segredos expostos.</span>
-      <span>CTR exibido somente via YouTube Reporting API (nunca estimado).</span>
+      <span>Data API v3 (tempo real) + Analytics API v2 (atraso 24–72h) + Reporting API (CTR).</span>
+      <span>Sem upload, edição ou segredos expostos. Pendências nunca viram zero.</span>
     </footer>
   </div>
 
   <script>
-    const fmt = (n) => (n === null || n === undefined) ? "—" : Number(n).toLocaleString("pt-BR");
+    const COLORS = ["#22D3EE", "#C084FC", "#FB923C"];
+    const GLOWS  = ["rgba(34,211,238,0.08)", "rgba(192,132,252,0.08)", "rgba(251,146,60,0.08)"];
+    const fmt = (n) => (n == null) ? "—" : Number(n).toLocaleString("pt-BR");
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
-    const fmtCtr = (c) => {
-      if (c.ctr_pct !== null && c.ctr_pct !== undefined) return `${c.ctr_pct.toFixed(2)}%`;
-      if (c.ctr_status === "pendente_48h_reporting_api") return "pendente ≤48h";
-      return "indisponível";
+    const fmtCtr = (c, isDemo) => {
+      if (c.ctr_pct != null) return `${c.ctr_pct.toFixed(2)}%${isDemo ? " DEMO" : ""}`;
+      if (c.ctr_status === "pendente_48h_reporting_api") return "PENDENTE ≤48h";
+      return "INDISPONÍVEL";
     };
 
-    function renderTimeSeries(series) {
-      const container = document.getElementById("tsChart");
-      const allPts = series.flatMap((s) => s.points.map((p) => ({ ...p, name: s.name })));
-      if (!allPts.length) {
-        container.textContent = "Sem histórico diário ainda.";
-        return;
-      }
-      const uniqueDates = [...new Set(allPts.map((p) => p.date))].sort();
-      const colors = ["#4f8cff", "#2ecc71", "#f5a623", "#ff5c6c"];
-      if (uniqueDates.length === 1) {
-        const rows = series.map((s, i) => {
+    let STATE = null;
+    let TS_METRIC = "views";
+    let CONV_FILTER = "all";
+    const COLOR_MAP = {};
+
+    function renderTs() {
+      const box = document.getElementById("tsWrap");
+      const series = STATE.timeseries || [];
+      const allPts = series.flatMap((s) => s.points.map((p) => ({ ...p, alias: s.alias, name: s.name })));
+      if (!allPts.length) { box.innerHTML = `<div class="ts-empty">Sem snapshots diários ainda.</div>`; return; }
+      const dates = [...new Set(allPts.map((p) => p.date))].sort();
+      if (dates.length === 1) {
+        box.innerHTML = `<div class="ts-single">${series.map((s) => {
           const p = s.points[0];
-          if (!p) return "";
-          return `<div class="bar-row">
-            <div class="bar-meta"><span class="bar-label"><strong style="color:${colors[i % colors.length]}">●</strong> ${esc(s.name)} (${esc(p.date)})</span>
-            <span class="bar-val">${fmt(p.views)} views · ${fmt(p.subscribers)} inscritos</span></div>
+          const val = p ? (TS_METRIC === "views" ? p.views : p.subscribers) : null;
+          const col = COLOR_MAP[s.alias] || "#38BDF8";
+          return `<div class="ts-node" style="border-top:2px solid ${col}">
+            <span class="hero-label">${esc(s.name)} · ${esc(dates[0])}</span>
+            <span class="ts-node-val" style="color:${col}">${fmt(val)}</span>
+            <span class="kpi-sub">${TS_METRIC === "views" ? "views totais (Data API)" : "inscritos atuais (Data API)"} · 1º ponto coletado</span>
           </div>`;
-        }).join("");
-        container.innerHTML = `<div class="bar-list">${rows}</div><div style="margin-top:10px;font-size:0.78rem">1º ponto coletado (${esc(uniqueDates[0])}). O gráfico de linha evolui automaticamente a cada coleta diária.</div>`;
+        }).join("")}</div>`;
         return;
       }
-      const w = 520, h = 160, pad = 28;
-      const maxV = Math.max(...allPts.map((p) => p.views), 1);
-      const xFor = (d) => pad + (uniqueDates.indexOf(d) / Math.max(uniqueDates.length - 1, 1)) * (w - pad * 2);
-      const yFor = (v) => h - pad - (v / maxV) * (h - pad * 2);
-      const lines = series.map((s, i) => {
-        const pts = s.points.map((p) => `${xFor(p.date)},${yFor(p.views)}`).join(" ");
-        return `<polyline fill="none" stroke="${colors[i % colors.length]}" stroke-width="2.5" points="${pts}" />`;
+      const w = 960, h = 210, padL = 56, padR = 20, padT = 18, padB = 28;
+      const vals = allPts.map((p) => TS_METRIC === "views" ? p.views : p.subscribers);
+      const maxV = Math.max(...vals, 1);
+      const xFor = (d) => padL + (dates.indexOf(d) / Math.max(dates.length - 1, 1)) * (w - padL - padR);
+      const yFor = (v) => padT + (1 - v / maxV) * (h - padT - padB);
+      const grid = [0, 0.33, 0.66, 1].map((t) => {
+        const y = padT + t * (h - padT - padB);
+        const lv = Math.round(maxV * (1 - t));
+        return `<line x1="${padL}" y1="${y}" x2="${w-padR}" y2="${y}" stroke="rgba(148,163,184,0.08)" />
+                <text x="${padL-8}" y="${y+4}" text-anchor="end" fill="#64748B" font-size="10" font-family="monospace">${fmt(lv)}</text>`;
       }).join("");
-      const legend = series.map((s, i) => `<span class="pill" style="color:${colors[i % colors.length]}">● ${esc(s.name)}</span>`).join(" ");
-      container.innerHTML = `<svg viewBox="0 0 ${w} ${h}"><line x1="${pad}" y1="${h-pad}" x2="${w-pad}" y2="${h-pad}" stroke="#262d3d"/>${lines}</svg><div>${legend}</div>`;
+      const paths = series.map((s) => {
+        const col = COLOR_MAP[s.alias] || "#38BDF8";
+        const pts = s.points.map((p) => `${xFor(p.date)},${yFor(TS_METRIC === "views" ? p.views : p.subscribers)}`).join(" ");
+        return `<polyline fill="none" stroke="${col}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${pts}"/>`;
+      }).join("");
+      const xLabels = dates.map((d) => `<text x="${xFor(d)}" y="${h-8}" text-anchor="middle" fill="#64748B" font-size="10" font-family="monospace">${esc(d.slice(5))}</text>`).join("");
+      box.innerHTML = `<svg class="ts-svg" viewBox="0 0 ${w} ${h}">${grid}${paths}${xLabels}</svg>`;
+    }
+
+    function renderConv() {
+      const box = document.getElementById("convBars");
+      const all = STATE.conversion_by_video || [];
+      const rows = CONV_FILTER === "all" ? all : all.filter((v) => v.channel_alias === CONV_FILTER);
+      const maxS = Math.max(...rows.map((v) => v.subs_per_1k || 0), 1);
+      box.innerHTML = rows.map((v) => {
+        const col = COLOR_MAP[v.channel_alias] || "#38BDF8";
+        const isLag = v.lag_status === "lag_total" || v.lag_status === "lag_parcial";
+        const w = (!isLag && v.subs_per_1k != null) ? Math.max(4, Math.min((v.subs_per_1k / maxS) * 100, 100)) : 0;
+        const valTxt = isLag ? `LAG · PENDENTE (${fmt(v.data_views)} views)` : (v.subs_per_1k != null ? `${v.subs_per_1k.toFixed(2)}/1k · ${fmt(v.data_views)} views` : "—");
+        const bar = isLag
+          ? `<div class="bar-lag"></div>`
+          : `<div class="bar-fill" style="width:${w}%;background:linear-gradient(90deg, ${col}70, ${col})"></div>`;
+        return `<div class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-label"><span class="dot" style="background:${col}"></span>${esc(v.title)}</span>
+            <span class="bar-val" style="${isLag ? "color:var(--status-lag)" : ""}">${esc(valTxt)}</span>
+          </div>
+          <div class="bar-track">${bar}</div>
+        </div>`;
+      }).join("") || `<div class="ts-empty">Sem vídeos para este filtro.</div>`;
     }
 
     fetch("/dashboard/data")
       .then((r) => r.json())
       .then((data) => {
+        STATE = data;
         const chs = data.channels || [];
-        if (data.is_demo) {
-          document.getElementById("modeBadge").textContent = "DEMO FAKE · somente leitura";
-          document.getElementById("modeBadge").className = "pill pill-warn";
-        }
-        document.getElementById("updated").textContent = `${chs.length} canal(is) · atualizado ${chs[0]?.snapshot_date || "—"}`;
+        chs.forEach((c, i) => { COLOR_MAP[c.alias] = COLORS[i % COLORS.length]; });
 
-        // Token alerts
-        const tBox = document.getElementById("tokenAlerts");
         if (data.is_demo) {
-          tBox.innerHTML = `<span class="pill pill-blue">Modo portfólio (sem OAuth real)</span>`;
-        } else if ((data.token_alerts || []).length) {
-          tBox.innerHTML = data.token_alerts.map((t) => {
-            const cls = t.status === "ok" ? "pill-ok" : (t.status === "expiring_soon" ? "pill-warn" : "pill-err");
-            const exp = t.estimated_expires_at ? ` · expira ~${esc(t.estimated_expires_at)} (${t.days_remaining}d)` : "";
-            return `<span class="pill ${cls}">${esc(t.channel_alias)}: ${esc(t.status)}${exp}</span>`;
-          }).join("");
+          document.body.classList.add("demo-mode");
+          document.getElementById("demoBanner").classList.add("show");
+          const mp = document.getElementById("modePill");
+          mp.textContent = "DEMO FAKE · SOMENTE LEITURA";
+          mp.className = "pill pill-demo";
+        }
+        document.getElementById("snapPill").textContent = `snapshot ${chs[0]?.snapshot_date || "—"}`;
+
+        // Token strip
+        const tStrip = document.getElementById("tokenStrip");
+        if (data.is_demo) {
+          tStrip.innerHTML = `<span class="pill pill-demo">OAuth desabilitado (modo portfólio)</span>`;
         } else {
-          tBox.innerHTML = `<span class="sub">Nenhum alerta configurado.</span>`;
+          const alerts = data.token_alerts || [];
+          const hasExp = alerts.some((t) => t.status === "expired");
+          if (hasExp) {
+            const eb = document.getElementById("errBanner");
+            eb.textContent = "ATENÇÃO: há token OAuth expirado — execute auth-channel para retomar a coleta.";
+            eb.classList.add("show");
+          }
+          tStrip.innerHTML = alerts.map((t) => {
+            const cls = t.status === "ok" ? "pill-ok" : (t.status === "expiring_soon" ? "pill-lag" : "pill-err");
+            const dotCol = t.status === "ok" ? "var(--status-ok)" : (t.status === "expiring_soon" ? "var(--status-lag)" : "var(--status-err)");
+            const pulse = t.status === "expired" ? " dot-pulse" : "";
+            const txt = t.status === "ok" ? `${t.channel_alias} · OK ${t.days_remaining}d` : `${t.channel_alias} · ${t.status.toUpperCase()}`;
+            return `<span class="pill ${cls} mono"><span class="dot${pulse}" style="background:${dotCol}"></span>${esc(txt)}</span>`;
+          }).join("");
         }
 
         // Channel cards
-        document.getElementById("cards").innerHTML = chs.map((c) => {
-          const lagCls = c.lag_pending > 0 ? "pill-warn" : "pill-ok";
-          const lagTxt = c.lag_pending > 0 ? `${c.lag_pending}/${c.lag_total_videos} em lag` : "consolidado";
-          const ctrCls = (c.ctr_pct !== null && c.ctr_pct !== undefined) ? "pill-ok" : "pill-warn";
-          const ctrBadge = (c.ctr_pct !== null && c.ctr_pct !== undefined)
-            ? `CTR ${c.ctr_pct.toFixed(2)}%${data.is_demo ? " (demo)" : ""}`
-            : `CTR ${fmtCtr(c)}`;
-          return `<article class="card">
-            <div class="card-head">
+        document.getElementById("cards").innerHTML = chs.map((c, i) => {
+          const col = COLORS[i % COLORS.length];
+          const glow = GLOWS[i % GLOWS.length];
+          const lagPill = c.lag_pending > 0
+            ? `<span class="pill pill-lag mono">LAG ${c.lag_pending}/${c.lag_total_videos}</span>`
+            : `<span class="pill pill-ok mono">SYNC OK</span>`;
+          const ctrPill = (c.ctr_pct != null)
+            ? `<span class="pill ${data.is_demo ? "pill-demo" : "pill-ok"} mono">${esc(fmtCtr(c, data.is_demo))}</span>`
+            : `<span class="pill pill-lag mono" title="YouTube Reporting API leva até 48h para consolidar CTR. Sem estimativa.">${esc(fmtCtr(c, data.is_demo))}</span>`;
+          const convIsPend = c.subs_per_1k == null && c.conversion_label.includes("pendente");
+          const retBar = c.avg_retention_pct != null ? Math.min(c.avg_retention_pct, 100) : 0;
+          return `<article class="panel ch-card" style="--ch-color:${col};--ch-glow:${glow}">
+            <div class="ch-head">
               <div>
-                <div class="ch-name">${esc(c.name)}</div>
+                <div class="ch-title-row"><span class="dot" style="background:${col}"></span><span class="ch-name">${esc(c.name)}</span></div>
                 <div class="ch-handle">${esc(c.handle || c.alias)} · ${esc(c.status)}</div>
               </div>
-              <span class="pill ${lagCls}">${esc(lagTxt)}</span>
+              ${lagPill}
             </div>
-            <div class="kpis">
-              <div class="kpi"><div class="kpi-label">Views (Data)</div><div class="kpi-val">${fmt(c.data_views)}</div></div>
-              <div class="kpi"><div class="kpi-label">Inscritos atuais</div><div class="kpi-val">${fmt(c.subscribers_current)}</div></div>
-              <div class="kpi"><div class="kpi-label">Retenção (Ana.)</div><div class="kpi-val">${c.avg_retention_sec != null ? c.avg_retention_sec.toFixed(0) + "s" : "—"}</div></div>
-              <div class="kpi"><div class="kpi-label">Conversão</div><div class="kpi-val" style="font-size:0.84rem">${esc(c.conversion_label)}</div></div>
-              <div class="kpi"><div class="kpi-label">Impressões</div><div class="kpi-val">${fmt(c.impressions_total)}</div></div>
-              <div class="kpi"><div class="kpi-label">Views (Ana.)</div><div class="kpi-val">${fmt(c.analytics_views)}</div></div>
+            <div class="hero-block">
+              <span class="hero-label">Views (Data API · realtime)</span>
+              <span class="hero-val">${fmt(c.data_views)}</span>
+              <div class="hero-contrast">
+                <span>Analytics API: <strong class="mono">${fmt(c.analytics_views)}</strong></span>
+                <span class="pill pill-neutral mono">${c.public_videos} público(s)</span>
+              </div>
             </div>
-            <div class="flags">
-              <span class="pill ${ctrCls}">${esc(ctrBadge)}</span>
-              <span class="pill pill-blue">${c.public_videos} público(s)</span>
+            <div class="kpi-grid">
+              <div class="kpi">
+                <span class="kpi-label">Inscritos atuais</span>
+                <span class="kpi-val">${fmt(c.subscribers_current)}</span>
+                <span class="kpi-sub">Data API</span>
+              </div>
+              <div class="kpi">
+                <span class="kpi-label">Retenção média</span>
+                <span class="kpi-val">${c.avg_retention_sec != null ? c.avg_retention_sec.toFixed(0) + "s" : "—"}</span>
+                <div class="mini-track"><div class="mini-fill" style="width:${retBar}%;background:${col}"></div></div>
+              </div>
+              <div class="kpi">
+                <span class="kpi-label">Conversão / 1k</span>
+                <span class="kpi-val" style="${convIsPend ? "color:var(--status-lag);font-size:13px" : ""}">${convIsPend ? "—" : esc(c.conversion_label)}</span>
+                <span class="kpi-sub">${convIsPend ? "aguardando Analytics" : "insc. consolidados"}</span>
+              </div>
+              <div class="kpi">
+                <span class="kpi-label">CTR / Impressões</span>
+                <div>${ctrPill}</div>
+                <span class="kpi-sub">${c.impressions_total != null ? fmt(c.impressions_total) + " imp." : "sem estimativa"}</span>
+              </div>
             </div>
-            <div class="next"><strong>Próximo teste:</strong> ${esc(c.next_test)}</div>
+            <div class="next-test">
+              <div class="next-head">Próximo Teste</div>
+              <div class="next-body">${esc(c.next_test)}</div>
+            </div>
           </article>`;
         }).join("");
 
-        renderTimeSeries(data.timeseries || []);
+        // Timeseries + toggles
+        renderTs();
+        document.getElementById("btnViews").onclick = () => {
+          TS_METRIC = "views";
+          document.getElementById("btnViews").classList.add("active");
+          document.getElementById("btnSubs").classList.remove("active");
+          renderTs();
+        };
+        document.getElementById("btnSubs").onclick = () => {
+          TS_METRIC = "subscribers";
+          document.getElementById("btnSubs").classList.add("active");
+          document.getElementById("btnViews").classList.remove("active");
+          renderTs();
+        };
 
         // Retention by format
         document.getElementById("retBars").innerHTML = (data.retention_by_format || []).map((r) => {
+          const col = COLOR_MAP[r.channel_alias] || "#38BDF8";
           const pct = r.avg_retention_pct;
-          const width = pct != null ? Math.min(pct, 100) : 0;
-          const valTxt = pct != null ? `${pct.toFixed(1)}%${r.has_lag ? " (lag)" : ""}` : "pendente (lag)";
-          const fillCls = r.has_lag ? "bar-fill bar-fill-amber" : "bar-fill bar-fill-green";
+          const bar = pct != null
+            ? `<div class="bar-fill" style="width:${Math.min(pct,100)}%;background:linear-gradient(90deg, ${col}70, ${col})"></div>`
+            : `<div class="bar-lag"></div>`;
+          const valTxt = pct != null ? `${pct.toFixed(1)}%${r.has_lag ? " · lag" : ""}` : "LAG · PENDENTE";
           return `<div class="bar-row">
-            <div class="bar-meta"><span class="bar-label">${esc(r.channel)} · <code>${esc(r.format)}</code> (n=${r.videos})</span><span class="bar-val">${esc(valTxt)}</span></div>
-            <div class="bar-track"><div class="${fillCls}" style="width:${width}%"></div></div>
+            <div class="bar-meta">
+              <span class="bar-label"><span class="dot" style="background:${col}"></span>${esc(r.channel)} · <span class="mono">${esc(r.format)}</span> (n=${r.videos})</span>
+              <span class="bar-val" style="${r.has_lag ? "color:var(--status-lag)" : ""}">${esc(valTxt)}</span>
+            </div>
+            <div class="bar-track">${bar}</div>
           </div>`;
-        }).join("") || `<div class="sub">Sem dados de retenção ainda.</div>`;
+        }).join("") || `<div class="ts-empty">Sem dados de retenção.</div>`;
 
-        // Conversion by video
-        const conv = data.conversion_by_video || [];
-        const maxSubs = Math.max(...conv.map((v) => v.subs_per_1k || 0), 1);
-        document.getElementById("convBars").innerHTML = conv.map((v) => {
-          const isLag = v.lag_status === "lag_total" || v.lag_status === "lag_parcial";
-          const width = (!isLag && v.subs_per_1k != null) ? Math.min((v.subs_per_1k / maxSubs) * 100, 100) : 0;
-          const valTxt = isLag ? `pendente (${v.lag_status}) · ${fmt(v.data_views)} views` : (v.subs_per_1k != null ? `${v.subs_per_1k.toFixed(2)}/1k · ${fmt(v.data_views)} views` : "—");
-          const fillCls = isLag ? "bar-fill bar-fill-amber" : "bar-fill";
-          return `<div class="bar-row">
-            <div class="bar-meta"><span class="bar-label">${esc(v.channel)} · ${esc(v.title)}</span><span class="bar-val">${esc(valTxt)}</span></div>
-            <div class="bar-track"><div class="${fillCls}" style="width:${width}%"></div></div>
-          </div>`;
-        }).join("") || `<div class="sub">Sem vídeos públicos ainda.</div>`;
+        // Conversion filters + bars
+        const fBox = document.getElementById("convFilters");
+        fBox.innerHTML = `<button class="btn active" data-ch="all" type="button">Todos</button>` +
+          chs.map((c) => `<button class="btn" data-ch="${esc(c.alias)}" type="button">${esc(c.name.split(" ")[0])}</button>`).join("");
+        fBox.querySelectorAll("button").forEach((btn) => {
+          btn.onclick = () => {
+            CONV_FILTER = btn.dataset.ch;
+            fBox.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            renderConv();
+          };
+        });
+        renderConv();
       })
       .catch(() => {
-        document.getElementById("updated").textContent = "Erro ao carregar dados.";
+        document.getElementById("snapPill").textContent = "erro ao carregar";
       });
   </script>
 </body>
