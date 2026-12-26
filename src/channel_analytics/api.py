@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import sqlite3
 import time
+from collections import defaultdict
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -276,14 +278,25 @@ def create_app(
     app.state.session_factory = SessionLocal
     app.state.config = cfg
 
-    def _current_user(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _dummy_salt = "00" * 16
+    _login_failures: dict[str, list[float]] = defaultdict(list)
+    _LOGIN_MAX_FAILS = 10
+    _LOGIN_WINDOW_SEC = 60.0
+
+    def _current_user(
+        authorization: str | None = Header(default=None),
+        db: Session = Depends(get_db),
+    ) -> dict[str, Any]:
         if not authorization or not authorization.lower().startswith("bearer "):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token bearer obrigatório.")
         token = authorization.split(" ", 1)[1].strip()
         payload = verify_session_token(token, secret_key=signing_secret)
         if not payload:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token inválido ou expirado.")
-        return payload
+        user = db.get(User, str(payload.get("sub", "")).strip().lower())
+        if not user or not user.active:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuário inativo ou removido.")
+        return {"sub": user.username, "role": user.role, "exp": payload.get("exp")}
 
     def _require_admin(user: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:
         if user.get("role") != "admin":
@@ -303,7 +316,13 @@ def create_app(
         return render_dashboard_html()
 
     @app.get("/dashboard/data")
-    def dashboard_data(db: Session = Depends(get_db)):
+    def dashboard_data(
+        authorization: str | None = Header(default=None),
+        db: Session = Depends(get_db),
+    ):
+        allow_public = os.environ.get("ALLOW_PUBLIC_DASHBOARD", "").strip().lower() in ("1", "true", "yes")
+        if not allow_public:
+            _current_user(authorization=authorization, db=db)
         return build_dashboard_payload(db, _get_channel_metrics_dict, cfg.lag_days_threshold, cfg.min_sample_views, cfg=cfg)
 
     @app.get("/health")
@@ -317,12 +336,35 @@ def create_app(
     # ---------- Auth ----------
     @app.post("/auth/login", response_model=TokenResponse)
     def auth_login(body: LoginRequest, db: Session = Depends(get_db)):
-        user = db.get(User, body.username.strip().lower())
+        uname = body.username.strip().lower()
+        now_m = time.monotonic()
+        recent = [ts for ts in _login_failures.get(uname, []) if now_m - ts < _LOGIN_WINDOW_SEC]
+        _login_failures[uname] = recent
+        if len(recent) >= _LOGIN_MAX_FAILS:
+            _record_audit(db, f"anon:{uname}", "auth_login", {"username": uname}, 0, 0.0, True, "rate_limited")
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Muitas tentativas. Aguarde.")
+
+        user = db.get(User, uname)
         if not user or not user.active:
+            try:
+                hash_password(body.password, salt_hex=_dummy_salt)
+            except ValueError:
+                pass
+            _login_failures[uname].append(now_m)
+            _record_audit(db, f"anon:{uname}", "auth_login", {"username": uname}, 0, 0.0, True, "invalid_credentials")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Credenciais inválidas.")
-        candidate_hash, _ = hash_password(body.password, salt_hex=user.salt)
+        try:
+            candidate_hash, _ = hash_password(body.password, salt_hex=user.salt)
+        except ValueError:
+            _login_failures[uname].append(now_m)
+            _record_audit(db, f"anon:{uname}", "auth_login", {"username": uname}, 0, 0.0, True, "invalid_credentials")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Credenciais inválidas.")
         if not hmac.compare_digest(candidate_hash, user.password_hash):
+            _login_failures[uname].append(now_m)
+            _record_audit(db, f"anon:{uname}", "auth_login", {"username": uname}, 0, 0.0, True, "invalid_credentials")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Credenciais inválidas.")
+        _login_failures.pop(uname, None)
+        _record_audit(db, f"api:{user.username}", "auth_login", {"username": user.username}, 1, 0.0, False, "")
         tok = issue_session_token(user.username, user.role, secret_key=signing_secret)
         return TokenResponse(access_token=tok, username=user.username, role=user.role)
 
@@ -826,7 +868,24 @@ def create_app(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Ferramenta '{body.tool}' não permitida (MCP somente leitura).",
             )
-        if scan_payload_for_injection(body.arguments):
+        try:
+            inj_hit = scan_payload_for_injection(body.arguments)
+        except ValueError:
+            _record_audit(
+                db,
+                actor,
+                f"mcp:{body.tool}",
+                body.arguments,
+                0,
+                (time.monotonic() - start) * 1000,
+                True,
+                "payload_depth_exceeded",
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Payload excede a profundidade máxima permitida.",
+            )
+        if inj_hit:
             _record_audit(
                 db,
                 actor,
@@ -900,6 +959,15 @@ def create_app(
                         detail="Parâmetro 'test_id' inteiro obrigatório.",
                     )
                 res = compare_ab_test_ep(test_id, db=db, _user=user)
+                safe_name, name_flagged = sanitize_untrusted_text(str(res.get("name", "")))
+                res["name"] = safe_name
+                res["untrusted_name_flagged"] = name_flagged
+                for vkey in ("variant_a", "variant_b"):
+                    vobj = res.get(vkey)
+                    if isinstance(vobj, dict) and "title" in vobj:
+                        stitle, sflag = sanitize_untrusted_text(str(vobj["title"]))
+                        vobj["title"] = stitle
+                        vobj["untrusted_title_flagged"] = sflag
                 data, rc = res, 2
             elif body.tool == "suggest_next_test":
                 alias = str(body.arguments.get("channel_alias", "")).strip()

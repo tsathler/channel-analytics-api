@@ -92,7 +92,7 @@ def test_sync_channel_reach_pending_48h_and_active(tmp_path: Path):
             ch,
             reporting_service=_FakeReportingService(
                 [{"id": "job_new_123", "reportTypeId": "channel_reach_basic_a1"}],
-                [{"id": "rep_1", "startTime": "2026-12-24T00:00:00Z", "downloadUrl": "https://example.com/r.csv"}],
+                [{"id": "rep_1", "startTime": "2026-12-24T00:00:00Z", "downloadUrl": "https://youtubereporting.googleapis.com/v1/media/rep_1"}],
                 csv_bytes=csv_data,
             ),
         )

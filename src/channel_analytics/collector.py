@@ -34,7 +34,7 @@ def auth_channel_readonly(channel: ChannelConfig, port: int = 8089) -> Path:
 
     if not channel.credentials_file or not channel.credentials_file.exists():
         raise FileNotFoundError(
-            f"Arquivo de credenciais não encontrado para '{channel.alias}': {channel.credentials_file}"
+            f"Arquivo de credenciais não encontrado para '{channel.alias}'."
         )
 
     channel.token_file.parent.mkdir(parents=True, exist_ok=True)
@@ -49,9 +49,9 @@ def auth_channel_readonly(channel: ChannelConfig, port: int = 8089) -> Path:
         access_type="offline",
         open_browser=False,
     )
-    tmp = channel.token_file.with_name(channel.token_file.name + ".tmp")
-    tmp.write_text(creds.to_json(), encoding="utf-8")
-    os.replace(tmp, channel.token_file)
+    from .security import write_secret_file
+
+    write_secret_file(channel.token_file, creds.to_json())
     return channel.token_file
 
 
@@ -113,15 +113,15 @@ def build_readonly_services(channel: ChannelConfig):
 
     if not channel.token_file.exists():
         raise FileNotFoundError(
-            f"Token OAuth não encontrado para '{channel.alias}': {channel.token_file}"
+            f"Token OAuth não encontrado para '{channel.alias}'."
         )
 
     creds = Credentials.from_authorized_user_file(str(channel.token_file))
     if creds.expired and creds.refresh_token:
+        from .security import write_secret_file
+
         creds.refresh(Request())
-        tmp = channel.token_file.with_name(channel.token_file.name + ".tmp")
-        tmp.write_text(creds.to_json(), encoding="utf-8")
-        os.replace(tmp, channel.token_file)
+        write_secret_file(channel.token_file, creds.to_json())
 
     yt_data = build("youtube", "v3", credentials=creds)
     yt_analytics = build("youtubeAnalytics", "v2", credentials=creds)

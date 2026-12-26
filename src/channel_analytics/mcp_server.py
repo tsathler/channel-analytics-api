@@ -121,6 +121,8 @@ class ReadOnlyMCPServer:
         return max(1, min(max_rows, 50)), max(0.5, min(timeout_sec, 30.0))
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        if arguments is not None and not isinstance(arguments, dict):
+            return {"ok": False, "blocked": True, "error": "Argumentos MCP devem ser um objeto JSON."}
         args = dict(arguments or {})
         start = time.monotonic()
         sanitized_args = json.dumps(mask_sensitive(args), ensure_ascii=False)
@@ -146,7 +148,22 @@ class ReadOnlyMCPServer:
             }
 
         # 2. Detecção de prompt injection / tentativas de SQL ou escrita nos argumentos
-        injection_hit = scan_payload_for_injection(args)
+        try:
+            injection_hit = scan_payload_for_injection(args)
+        except ValueError:
+            duration_ms = (time.monotonic() - start) * 1000.0
+            log_audit(
+                self.conn,
+                self.actor,
+                f"mcp:{name}",
+                sanitized_args,
+                row_count=0,
+                duration_ms=duration_ms,
+                blocked=True,
+                reason="payload_depth_exceeded",
+            )
+            self.conn.commit()
+            return {"ok": False, "blocked": True, "error": "Payload excede a profundidade máxima permitida."}
         if injection_hit:
             duration_ms = (time.monotonic() - start) * 1000.0
             log_audit(
@@ -202,7 +219,7 @@ class ReadOnlyMCPServer:
             )
             self.conn.commit()
             return {"ok": False, "blocked": True, "error": str(exc)}
-        except (KeyError, ValueError) as exc:
+        except (KeyError, ValueError, TypeError) as exc:
             duration_ms = (time.monotonic() - start) * 1000.0
             log_audit(
                 self.conn,
@@ -246,6 +263,8 @@ class ReadOnlyMCPServer:
             alias = str(args.get("channel_alias", "")).strip()
             if not alias:
                 raise ValueError("channel_alias obrigatório.")
+            if alias not in {ch.alias for ch in self.cfg.channels}:
+                raise KeyError(f"Canal '{alias}' não autorizado ou fora da configuração ativa.")
             limit = max(1, min(int(args.get("limit", 20)), max_rows))
             include_private = bool(args.get("include_private", False))
             state = _load_latest_channel_state(
@@ -300,6 +319,8 @@ class ReadOnlyMCPServer:
             test = get_ab_test(self.conn, test_id)
             if not test:
                 raise KeyError(f"Teste A/B #{test_id} não encontrado.")
+            if test["channel_alias"] not in {ch.alias for ch in self.cfg.channels}:
+                raise KeyError(f"Canal '{test['channel_alias']}' não autorizado ou fora da configuração ativa.")
             state = _load_latest_channel_state(
                 self.conn, test["channel_alias"], self.cfg.lag_days_threshold, self.cfg.min_sample_views
             )
@@ -353,6 +374,8 @@ class ReadOnlyMCPServer:
 
         if name == "suggest_next_test":
             alias = str(args.get("channel_alias", "")).strip()
+            if alias not in {ch.alias for ch in self.cfg.channels}:
+                raise KeyError(f"Canal '{alias}' não autorizado ou fora da configuração ativa.")
             state = _load_latest_channel_state(
                 self.conn, alias, self.cfg.lag_days_threshold, self.cfg.min_sample_views
             )
@@ -401,9 +424,15 @@ class ReadOnlyMCPServer:
         raise KeyError(f"Ferramenta desconhecida: {name}")
 
     def handle_jsonrpc(self, req: dict[str, Any]) -> dict[str, Any] | None:
+        if not isinstance(req, dict):
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Requisição deve ser objeto JSON."}}
         method = req.get("method")
         req_id = req.get("id")
-        params = req.get("params") or {}
+        params = req.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "params deve ser objeto JSON."}}
 
         if method == "initialize":
             return {
@@ -421,7 +450,11 @@ class ReadOnlyMCPServer:
             return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOL_DEFINITIONS}}
         if method == "tools/call":
             t_name = str(params.get("name", ""))
-            t_args = params.get("arguments") or {}
+            t_args = params.get("arguments")
+            if t_args is None:
+                t_args = {}
+            if not isinstance(t_args, dict):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "arguments deve ser objeto JSON."}}
             res = self.call_tool(t_name, t_args)
             return {
                 "jsonrpc": "2.0",

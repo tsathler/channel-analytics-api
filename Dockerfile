@@ -20,11 +20,14 @@ COPY alembic.ini ./alembic.ini
 COPY alembic ./alembic
 COPY config/channels.example.json ./config/channels.example.json
 COPY src ./src
-COPY tests ./tests
 COPY README.md ./README.md
 COPY --from=frontend-build /frontend/dist ./frontend/dist
 
-RUN mkdir -p /app/data /app/reports /app/secrets && chown -R app:app /app
+RUN mkdir -p /app/data /app/reports /app/secrets \
+    && chown -R root:app /app \
+    && chmod -R u=rwX,g=rX,o= /app \
+    && chown -R app:app /app/data /app/reports /app/secrets \
+    && chmod 700 /app/secrets
 USER app
 
 EXPOSE 8000

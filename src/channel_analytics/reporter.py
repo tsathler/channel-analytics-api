@@ -301,8 +301,12 @@ def _build_decisions(
             )
     else:
         top_v = public_videos[0]
+        from .security import sanitize_untrusted_text
+
+        safe_top, _ = sanitize_untrusted_text(top_v["title"])
+        safe_top = safe_top.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
         repeat.append(
-            f"Vídeo líder em tempo real: \"{top_v['title']}\" ({_fmt_int(top_v['data_views'])} views Data API; formato `{top_v['format_label']}`)."
+            f"Vídeo líder em tempo real: \"{safe_top}\" ({_fmt_int(top_v['data_views'])} views Data API; formato `{top_v['format_label']}`)."
         )
         if unclassified == len(public_videos):
             cut.append("Nada a cortar com segurança ainda: nenhum vídeo foi classificado por formato.")
@@ -324,9 +328,13 @@ def _build_decisions(
         )
 
     # Três leituras possíveis (sempre explícitas quando houver incerteza/lag)
+    from .security import sanitize_untrusted_text
+
     top_v = public_videos[0]
+    safe_top_r, _ = sanitize_untrusted_text(top_v["title"])
+    safe_top_r = safe_top_r.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
     three_readings.append(
-        f"**Leitura 1 (desempenho real):** `{top_v['format_label']}` / \"{top_v['title']}\" está puxando alcance acima do resto ({_fmt_int(top_v['data_views'])} views) e merece repetição."
+        f"**Leitura 1 (desempenho real):** `{top_v['format_label']}` / \"{safe_top_r}\" está puxando alcance acima do resto ({_fmt_int(top_v['data_views'])} views) e merece repetição."
     )
     three_readings.append(
         f"**Leitura 2 (lag / maturação):** {lag_count} de {len(public_videos)} vídeos públicos ainda não consolidaram no Analytics; diferenças de inscritos/1k e retenção podem inverter quando o lag fechar."
@@ -408,14 +416,18 @@ def generate_channel_report(
         "| Vídeo | Formato | Data / Horário | Dur. | Views (Data) | Views (Ana.) | Retenção | Insc./1k | Status / Causa |",
         "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
+    from .security import sanitize_untrusted_text
+
     for v in public_videos:
         ret = (
             f"{_fmt_float(v['avg_view_duration_sec'], 0, 's')} ({_fmt_float(v['avg_view_percentage'], 1, '%')})"
             if v["avg_view_percentage"] is not None
             else "—"
         )
+        safe_v_title, _ = sanitize_untrusted_text(v["title"])
+        safe_v_title = safe_v_title.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;").replace("[", "\\[").replace("]", "\\]")
         lines.append(
-            f"| {v['title']} (`{v['video_id']}`) | `{v['format_label']}` | {v['published_date_local']} {v['published_hour_local']:02d}h (`{v['published_slot']}`) | {v['duration_sec']}s | {_fmt_int(v['data_views'])} | {_fmt_int(v['ana_views'])} | {ret} | {_fmt_float(v['subs_per_1k'], 2)} | `{v['lag_status']}` / `{v['root_cause']}` |"
+            f"| {safe_v_title} (`{v['video_id']}`) | `{v['format_label']}` | {v['published_date_local']} {v['published_hour_local']:02d}h (`{v['published_slot']}`) | {v['duration_sec']}s | {_fmt_int(v['data_views'])} | {_fmt_int(v['ana_views'])} | {ret} | {_fmt_float(v['subs_per_1k'], 2)} | `{v['lag_status']}` / `{v['root_cause']}` |"
         )
 
     lines += [

@@ -27,6 +27,7 @@ services:
       - PYTHONPATH=/app/src
       - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-analytics}:${POSTGRES_PASSWORD:-analytics_demo}@postgres:5432/${POSTGRES_DB:-channel_analytics_demo}
       - CHANNEL_ANALYTICS_SECRET=${CHANNEL_ANALYTICS_SECRET:-}
+      - ALLOW_PUBLIC_DASHBOARD=${ALLOW_PUBLIC_DASHBOARD:-true}
     ports:
       - "127.0.0.1:8001:8000"
     volumes:

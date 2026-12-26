@@ -4,16 +4,30 @@ from __future__ import annotations
 
 import csv
 import io
-import os
+import math
 from typing import Any
+from urllib.parse import urlparse
 
 from sqlalchemy.orm import Session
 
 from .config import ChannelConfig
 from .db import now_iso
 from .models import ReportingJob, VideoReachDaily
+from .security import write_secret_file
 
 REACH_REPORT_TYPE = "channel_reach_basic_a1"
+MAX_REPORT_BYTES = 20 * 1024 * 1024
+MAX_CSV_ROWS = 200_000
+
+
+def _validate_download_url(url: str) -> str:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not (
+        host == "youtubereporting.googleapis.com" or host.endswith(".googleapis.com")
+    ):
+        raise ValueError("downloadUrl inválido ou fora do domínio trusted *.googleapis.com.")
+    return url
 
 
 def build_reporting_service(channel: ChannelConfig):
@@ -30,9 +44,7 @@ def build_reporting_service(channel: ChannelConfig):
     creds = Credentials.from_authorized_user_file(str(channel.token_file))
     if creds.expired and creds.refresh_token:
         creds.refresh(Request())
-        tmp = channel.token_file.with_name(channel.token_file.name + ".tmp")
-        tmp.write_text(creds.to_json(), encoding="utf-8")
-        os.replace(tmp, channel.token_file)
+        write_secret_file(channel.token_file, creds.to_json())
 
     return build("youtubereporting", "v1", credentials=creds)
 
@@ -57,12 +69,18 @@ def parse_reach_csv(csv_text: str, channel_alias: str, source_report_id: str = "
     reader = csv.DictReader(io.StringIO(csv_text))
     rows: list[dict[str, Any]] = []
     ts = now_iso()
-    for raw in reader:
+    for idx, raw in enumerate(reader):
+        if idx >= MAX_CSV_ROWS:
+            raise ValueError(f"CSV excede o limite de {MAX_CSV_ROWS} linhas.")
         raw_date = (raw.get("date") or "").strip()
         video_id = (raw.get("video_id") or "").strip()
         imp_str = (raw.get("video_thumbnail_impressions") or "").strip()
         ctr_str = (raw.get("video_thumbnail_impressions_ctr") or "").strip()
         if not raw_date or not video_id or imp_str == "" or ctr_str == "":
+            continue
+        imp_val = float(imp_str)
+        ctr_val = float(ctr_str)
+        if not (math.isfinite(imp_val) and math.isfinite(ctr_val)) or imp_val < 0 or ctr_val < 0 or ctr_val > 1:
             continue
         # YYYYMMDD -> YYYY-MM-DD
         norm_date = (
@@ -75,8 +93,8 @@ def parse_reach_csv(csv_text: str, channel_alias: str, source_report_id: str = "
                 "report_date": norm_date,
                 "channel_alias": channel_alias,
                 "video_id": video_id,
-                "impressions": int(float(imp_str)),
-                "ctr": float(ctr_str),
+                "impressions": int(imp_val),
+                "ctr": ctr_val,
                 "source_report_id": source_report_id,
                 "collected_at": ts,
             }
@@ -133,9 +151,13 @@ def sync_channel_reach(
         if not dl_url:
             continue
         req = svc.media().download(resourceName=" ")
-        req.uri = dl_url
+        req.uri = _validate_download_url(dl_url)
         data_bytes = req.execute()
+        if isinstance(data_bytes, (bytes, bytearray)) and len(data_bytes) > MAX_REPORT_BYTES:
+            raise ValueError(f"Relatório CSV excede o limite de {MAX_REPORT_BYTES} bytes.")
         csv_text = data_bytes.decode("utf-8", errors="replace") if isinstance(data_bytes, (bytes, bytearray)) else str(data_bytes)
+        if len(csv_text.encode("utf-8")) > MAX_REPORT_BYTES:
+            raise ValueError(f"Relatório CSV excede o limite de {MAX_REPORT_BYTES} bytes.")
         parsed = parse_reach_csv(csv_text, channel_alias=channel.alias, source_report_id=rep_id)
         for row in parsed:
             db.merge(VideoReachDaily(**row))

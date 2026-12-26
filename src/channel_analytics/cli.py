@@ -120,11 +120,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_uadd = sub.add_parser("user-add", help="Cria ou atualiza usuário local")
     p_uadd.add_argument("--username", required=True)
     p_uadd.add_argument("--role", default="viewer", choices=["admin", "viewer"])
-    p_uadd.add_argument("--password", default=None, help="Opcional; se omitida, solicita via prompt seguro")
+    p_uadd.add_argument("--password", default=None, help="Depreciado: prefira --password-stdin ou prompt interativo")
+    p_uadd.add_argument("--password-stdin", action="store_true", help="Lê a senha da stdin")
 
     p_login = sub.add_parser("login", help="Autentica usuário local e gera token de sessão HMAC")
     p_login.add_argument("--username", required=True)
-    p_login.add_argument("--password", default=None)
+    p_login.add_argument("--password", default=None, help="Depreciado: prefira --password-stdin ou prompt interativo")
+    p_login.add_argument("--password-stdin", action="store_true", help="Lê a senha da stdin")
 
     p_whoami = sub.add_parser("whoami", help="Valida um token de sessão local")
     p_whoami.add_argument("--token", required=True)
@@ -301,14 +303,26 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "user-add":
-            pw = args.password or getpass.getpass("Senha: ")
+            if args.password_stdin:
+                pw = sys.stdin.readline().rstrip("\r\n")
+            elif args.password is not None:
+                print("[AVISO] --password expõe a senha no histórico/processos; prefira --password-stdin ou prompt.", file=sys.stderr)
+                pw = args.password
+            else:
+                pw = getpass.getpass("Senha: ")
             create_user(conn, args.username, pw, args.role)
             conn.commit()
             print(f"[OK] Usuário `{args.username}` salvo (role={args.role}).")
             return 0
 
         if args.command == "login":
-            pw = args.password or getpass.getpass("Senha: ")
+            if args.password_stdin:
+                pw = sys.stdin.readline().rstrip("\r\n")
+            elif args.password is not None:
+                print("[AVISO] --password expõe a senha no histórico/processos; prefira --password-stdin ou prompt.", file=sys.stderr)
+                pw = args.password
+            else:
+                pw = getpass.getpass("Senha: ")
             tok = login(conn, args.username, pw)
             if not tok:
                 print("[ERRO] Credenciais inválidas.", file=sys.stderr)
